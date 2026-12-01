@@ -140,7 +140,7 @@ const saveCfg=()=>setDoc(doc(fdb,'settings','main'),{dash:cfg.dash}).catch(()=>{
 const refresh=()=>{if(me&&!dirty)draw()};
 
 onAuthStateChanged(auth,u=>{
-  unsubs.forEach(f=>f());unsubs=[];me=null;boot=false;dirty=false;cfg={users:[],dash:defDash()};reports={};
+  unsubs.forEach(f=>f());unsubs=[];me=null;boot=false;rsnOn=false;RSN={};dirty=false;cfg={users:[],dash:defDash()};reports={};
   if(!u){ready=true;draw();return}
   const ph=(u.email||'').split('@')[0],bad=()=>{msg='This number is not registered. Contact the Block Nodal Officer.';signOut(auth)};
   unsubs.push(onSnapshot(collection(fdb,'users'),sn=>{
@@ -150,6 +150,7 @@ onAuthStateChanged(auth,u=>{
     else if(ph===ADMIN){me={role:'block',name:'Block Nodal Officer',phone:ADMIN,desig:ROLES.block};
       if(!boot){boot=true;setDoc(doc(fdb,'users',ADMIN),{role:'block',name:'Krishnendu Mallick',desig:ROLES.block,phone:ADMIN}).catch(()=>{})}}
     else return bad();
+    if(me.role==='block'&&!rsnOn){rsnOn=true;unsubs.push(onSnapshot(doc(fdb,'settings','reasons'),d=>{RSN=d.exists()?d.data():{};refresh()},()=>{}))}
     ready=true;if(!was){tab='';dirty=false}refresh();
   },bad));
   unsubs.push(onSnapshot(doc(fdb,'settings','main'),d=>{if(d.exists()&&d.data().dash)cfg.dash={...defDash(),...d.data().dash};refresh()},()=>{}));
@@ -167,7 +168,7 @@ function draw(){
   a.innerHTML=`<div class="banner"><div><h1>VBDC MONITORING, RAMNAGAR-I</h1><div class="sub">${esc(me.name)} · ${ROLES[me.role]}</div></div><button id="out">Log out</button></div>
   <div class="tabs">${T.map(t=>`<button class="${tab===t[0]?'on':''}" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
   ${tab==='entry'?entryView(sp,false)+spView(sp,false,false):tab==='reports'?reportsView(sp):tab==='dash'?dashView():tab==='users'?usersView():tab==='bulk'?msgManagerView():tab==='pw'?pwView():formatView()}
-  <div class="mu" style="text-align:center;padding:16px 0 8px">App version 20 · reasons + GP list</div>`;
+  <div class="mu" style="text-align:center;padding:16px 0 8px">App version 22 · reasons</div>`;
   document.getElementById('out').onclick=()=>{Q=null;srch.open=null;renderQ();signOut(auth)};
   a.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;dm=null;if(me.role==='bst'&&(tab==='entry'||tab==='sp')&&vDate<addDays(today(),-1))vDate=today();umsg='';emsg='';spOk='';draw()});
   if(tab==='entry'){bindEntry(sp,false);bindSp(sp,false,false)}if(tab==='reports'){a.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>{repSub=b.dataset.rs;draw()});if(repSub==='entries'){bindEntry(sp,true);bindSp(sp,true,false)}else bindParams()}
@@ -337,27 +338,25 @@ function bindSearch(){
   more();bindSv();
 }
 const fd=d=>d.split('-').reverse().join('-');
-const whoL=k=>k==='s'?'Supervisor':'Nodal Officer';
-const reasonKey=()=>me.role==='block'?'a':me.role==='bst'?'s':null;
-const canReason=x=>me.role==='block'||(me.role==='bst'&&x.sp===me.phone);
-const reasonsOf=p=>{const out=[];Object.values(reports).forEach(r=>{if(r.reasons&&r.reasons[p])['s','a'].forEach(k=>{const e=r.reasons[p][k];if(e&&e.t)out.push({k,t:e.t,at:e.at||0,by:e.by||'',d:r.date})})});return out.sort((a,b)=>b.at-a.at)};
+let RSN={},rsnOn=false;
+const rsnId=(fs,p)=>fs+'_'+p;
+const reasonNow=p=>RSN[rsnId(fortStart(vDate),p)];
+const reasonList=p=>Object.values(RSN).filter(e=>e.p===p).sort((a,b)=>b.fs.localeCompare(a.fs));
 function openReason(p){
-  const u=cfg.users.find(x=>x.phone===p),key=reasonKey();if(!u||!key)return;
-  const fs=fortStart(vDate),hist=reasonsOf(p),mine=hist.find(e=>e.k===key&&fortStart(e.d)===fs);
+  if(me.role!=='block')return;
+  const u=cfg.users.find(x=>x.phone===p);if(!u)return;
+  const fs=fortStart(vDate),hist=reasonList(p),mine=reasonNow(p);
   let o=document.getElementById('rov');if(!o){o=document.createElement('div');o.id='rov';document.body.appendChild(o)}
-  o.innerHTML=`<div class="qbox"><div class="row sp"><b>Reason for poor performance</b><button class="g" id="rx">Close</button></div><div class="mu" style="margin:4px 0 8px">${esc(u.name)} · fortnight ${fortLabel(vDate)}</div>
-  ${hist.length?`<div class="qlist" style="max-height:26vh">${hist.slice(0,6).map(e=>`<div class="pli" style="display:block"><b>${whoL(e.k)}</b> · ${fd(e.d)}${e.by?' · '+esc(e.by):''}<div style="margin-top:2px">${esc(e.t)}</div></div>`).join('')}</div>`:'<div class="mu">No reason added yet.</div>'}
+  o.innerHTML=`<div class="qbox"><div class="row sp"><b>Reason for poor performance</b><button class="g" id="rx">Close</button></div><div class="mu" style="margin:4px 0 8px">${esc(u.name)} · fortnight ${fortLabel(vDate)}. Only you can see this.</div>
+  ${hist.length?`<div class="qlist" style="max-height:26vh">${hist.slice(0,6).map(e=>`<div class="pli" style="display:block"><b>${fortLabel(e.fs)}</b>${e.by?' · '+esc(e.by):''}<div style="margin-top:2px">${esc(e.t)}</div></div>`).join('')}</div>`:'<div class="mu">No reason added yet.</div>'}
   <textarea id="rt" rows="4" maxlength="300" class="full" style="margin-top:8px" placeholder="Write the reason, for example: on leave, illness, flood, phone problem">${esc(mine?mine.t:'')}</textarea>
   <div class="row" style="margin-top:8px"><button id="rs" class="full">Save reason</button></div><p id="rm" class="bad"></p></div>`;
   o.querySelector('#rx').onclick=()=>o.remove();
   o.querySelector('#rs').onclick=async()=>{
     const t=o.querySelector('#rt').value.trim(),m=o.querySelector('#rm');
     if(!t){m.textContent='Please write the reason first.';return}
-    if(!u.sup){m.textContent='This surveyor has no supervisor yet.';return}
-    const date=me.role==='block'?vDate:today(),rid=date+'_'+u.sup,ent={t:t.slice(0,300),at:Date.now(),by:me.name};
-    try{await setDoc(doc(fdb,'reports',rid),{v:2,date,sup:u.sup,reasons:{[p]:{[key]:ent}}},{merge:true});
-      const cur=reports[rid]||{v:2,date,sup:u.sup},rs=cur.reasons||{};reports[rid]={...cur,reasons:{...rs,[p]:{...(rs[p]||{}),[key]:ent}}};
-      o.remove();dirty=false;draw()}
+    const id=rsnId(fs,p),ent={p,fs,t:t.slice(0,300),at:Date.now(),by:me.name};
+    try{await setDoc(doc(fdb,'settings','reasons'),{[id]:ent},{merge:true});RSN[id]=ent;o.remove();dirty=false;draw()}
     catch(e){m.textContent='Could not save ('+(e.code||'error')+'). Check the internet and try again.'}};
 }
 function dashView(){
@@ -380,13 +379,8 @@ function dashView(){
      rows.slice().sort((a,b)=>b.v-a.v||cmp(a,b)).slice(0,N).forEach(r=>{r.x.ta++;if(cur)r.x.tf++});
      Object.keys(acc).forEach(p=>{const a=acc[p];if(a.fs===fsd&&a.c>0&&a.s/a.c<D.avgMin){st[p].la++;if(cur)st[p].lf++}})})}
   const rep=all.filter(x=>x.today!==null),pAll=all.filter(x=>x.c>0);
-  const RS={};Object.values(reports).forEach(r=>{if(!r.reasons)return;Object.keys(r.reasons).forEach(p=>['s','a'].forEach(k=>{const e=r.reasons[p]&&r.reasons[p][k];if(e&&e.t)(RS[p]=RS[p]||[]).push({k,t:e.t,at:e.at||0,by:e.by||'',d:r.date})}))});
-  Object.values(RS).forEach(a=>a.sort((x,y)=>y.at-x.at));
-  const rsFn=p=>(RS[p]||[]).filter(e=>fortStart(e.d)===FS);
-  const rsnHtml=x=>{const latest={};rsFn(x.p).forEach(e=>{if(!latest[e.k])latest[e.k]=e});
-    const lines=['s','a'].filter(k=>latest[k]).map(k=>`<div class="mu" style="margin-top:4px"><b>Reason (${whoL(k)} · ${fd(latest[k].d)}):</b> ${esc(latest[k].t)}</div>`).join('');
-    const key=reasonKey();
-    return lines+(canReason(x)?`<button class="g" data-rsn="${x.p}" style="margin-top:6px;padding:8px 12px;font-size:13px">${key&&latest[key]?'Edit reason':'Add reason'}</button>`:(lines?'':'<div class="mu" style="margin-top:4px">No reason added yet</div>'))};
+  const rsnHtml=x=>{if(me.role!=='block')return'';const e=reasonNow(x.p);
+    return (e?`<div class="mu" style="margin-top:4px"><b>Reason:</b> ${esc(e.t)}</div>`:'')+`<button class="g" data-rsn="${x.p}" style="margin-top:6px;padding:8px 12px;font-size:13px">${e?'Edit reason':'Add reason'}</button>`};
   const tPoor=rep.slice().sort((a,b)=>a.today-b.today||a.n.localeCompare(b.n)).slice(0,N),tBest=rep.slice().sort((a,b)=>b.today-a.today||a.n.localeCompare(b.n)).slice(0,N);
   const pPoor=pAll.slice().sort((a,b)=>a.s-b.s).slice(0,N),pBest=pAll.slice().sort((a,b)=>b.s-a.s).slice(0,N);
   const low=pAll.filter(x=>x.avg<D.avgMin).sort((a,b)=>a.avg-b.avg);
@@ -413,7 +407,7 @@ function dashView(){
   reg('today-poor','Today poorest 10','Date '+vDate,tPoor);reg('today-best','Today best 10','Date '+vDate,tBest);
   reg('period-poor','Poorest 10 since the fortnight starting date','Period '+per,pPoor);reg('period-best','Best 10 since the fortnight starting date','Period '+per,pBest);
   reg('avg-low','Daily average below '+D.avgMin,'Period '+per,low);
-  EXP['avg-low'].head.push('Reason (this fortnight)');EXP['avg-low'].rows.forEach((r,i)=>r.push(rsFn(low[i].p).map(e=>whoL(e.k)+': '+e.t).join(' | ')));
+  if(adm){EXP['avg-low'].head.push('Reason (this fortnight)');EXP['avg-low'].rows.forEach((r,i)=>{const e=reasonNow(low[i].p);r.push(e?e.t:'')})}
   reg('today-all','Today total report (all VST)','Date '+vDate,tAll);reg('period-all','Cumulative report from the fortnight starting date','Period '+per,cAll);
   reg('inception','Cumulative report since inception','Up to '+vDate,iAll,true);
   const fq=all.filter(x=>x.pa||x.ta||x.la).sort((a,b)=>(b.pf+b.lf)-(a.pf+a.lf)||(b.pa+b.la)-(a.pa+a.la)||a.n.localeCompare(b.n));
@@ -514,13 +508,13 @@ function dashView(){
     EXP['profile']={fname:'surveyor-'+x.n.replace(/[^A-Za-z0-9]+/g,'-')+'-'+vDate,title:'Surveyor performance: '+x.n,sub:x.gp+' · supervisor '+x.sn+(pv?' · '+x.p:'')+' · up to '+vDate,head:['Item','Value'],
       rows:[['Today ('+vDate+')',x.today===null?'not reported':x.today],['This fortnight, cumulative ('+fortLabel(vDate)+')',x.fs||0],['This fortnight, days reported',x.fc||0],['This fortnight, average per day',f1(fAvg)],['Since inception, total',tot],['Since inception, days reported',ds.length],['Since inception, average per day',f1(iAvg)],['Best day / lowest day',best+' / '+lowv]]
         .concat(adm?[['Poorest-10 list (fortnight / inception)',x.pf+' / '+x.pa],['Average below '+D.avgMin+' list (fortnight / inception)',x.lf+' / '+x.la],['Best-10 list (fortnight / inception)',x.tf+' / '+x.ta]]:[])
-        .concat([['Special activity of '+x.gp+' (today / fortnight / inception)',gsp.t+' / '+gsp.f+' / '+gsp.i]].concat((RS[x.p]||[]).slice(0,5).map(e=>['Reason ('+whoL(e.k)+', '+fd(e.d)+')',e.t])),fns.map(f=>['Fortnight '+f.l,f.t+' in '+f.c+' day(s) (average '+f1(f.a)+')']),ds.slice().reverse().map(d=>['Day '+d,dayMap[d]]))};
+        .concat([['Special activity of '+x.gp+' (today / fortnight / inception)',gsp.t+' / '+gsp.f+' / '+gsp.i]].concat(adm?reasonList(x.p).slice(0,5).map(e=>['Reason ('+fortLabel(e.fs)+')',e.t]):[]),fns.map(f=>['Fortnight '+f.l,f.t+' in '+f.c+' day(s) (average '+f1(f.a)+')']),ds.slice().reverse().map(d=>['Day '+d,dayMap[d]]))};
     const banner=fAvg===null?'<div class="note">No report for this surveyor in this fortnight yet.</div>':`<div class="note" style="${fAvg<D.avgMin?'background:rgba(211,47,47,.1);color:var(--bad)':'background:rgba(46,158,91,.12);color:var(--ok)'}"><b>Fortnight average is ${fAvg.toFixed(1)} per day, ${fAvg<D.avgMin?'below':'on or above'} ${D.avgMin}.</b> Report date ${dmy(vDate)}.</div>`;
     return `<button class="g" id="sback" style="margin-bottom:10px">← Back to search results</button>
     <div class="row"><div class="av2" style="flex:0 0 52px;height:52px;font-size:17px">${esc(initials(x.n))}</div><div style="flex:1;min-width:0"><div style="font-size:18px;font-weight:700">${esc(x.n)}</div><div class="mu">VBDC Surveyor · ${esc(x.gp)}</div><div class="mu">Supervisor: ${esc(x.sn)}${pv?' · '+esc(x.p):''}</div></div></div>
     ${contactOn&&pv?`<div style="margin:10px 0 2px">${ct(x.p,x.n,mv(x,'day'))}</div>`:''}
     <div style="margin:10px 0">${banner}</div>
-    ${(fAvg!==null&&fAvg<D.avgMin)||(RS[x.p]||[]).length?`<div class="ch"><h4>Reason for poor performance</h4>${(RS[x.p]||[]).length?(RS[x.p]||[]).slice(0,5).map(e=>`<div class="pli" style="display:block;border-top:0"><b>${whoL(e.k)}</b> · ${fd(e.d)}${e.by?' · '+esc(e.by):''}<div style="margin-top:2px">${esc(e.t)}</div></div>`).join(''):'<div class="mu">No reason added yet.</div>'}${canReason(x)?`<button class="g" data-rsn="${x.p}" style="margin-top:8px">${(RS[x.p]||[]).some(e=>e.k===reasonKey()&&fortStart(e.d)===FS)?'Edit reason':'Add reason'}</button>`:''}</div>`:''}
+    ${adm&&((fAvg!==null&&fAvg<D.avgMin)||reasonList(x.p).length)?`<div class="ch"><h4>Reason for poor performance <span class="chp or">Only you</span></h4>${reasonList(x.p).length?reasonList(x.p).slice(0,5).map(e=>`<div class="pli" style="display:block;border-top:0"><b>${fortLabel(e.fs)}</b>${e.by?' · '+esc(e.by):''}<div style="margin-top:2px">${esc(e.t)}</div></div>`).join(''):'<div class="mu">No reason added yet.</div>'}<button class="g" data-rsn="${x.p}" style="margin-top:8px">${reasonNow(x.p)?'Edit reason':'Add reason'}</button></div>`:''}
     <h4 style="margin:12px 0 6px">Survey performance</h4>
     <div class="kg">${kt('Today',x.today===null?'-':x.today,x.today===null?'not reported':'rank '+rt+' of '+repT.length+' who reported')}${kt('This fortnight, cumulative',x.fs||0,(x.fc||0)+' days'+(rf?' · rank '+rf+' of '+repF.length:''))}${kt('Fortnight average',f1(fAvg),'limit '+D.avgMin,fAvg!==null&&fAvg<D.avgMin?'bad':'')}${kt('Since inception',tot,ds.length+' days reported')}${kt('Average since inception',f1(iAvg),'per day')}${kt('Best day / lowest day',best+' / '+lowv,'since inception')}</div>
     <div class="ch"><h4>Daily count, last 7 days</h4>${chart}<div class="mu">Dashed line = ${D.avgMin}. Red days are under ${D.avgMin}, green days are ${D.avgMin} or more. A dash means no report.</div></div>
